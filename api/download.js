@@ -128,7 +128,7 @@ module.exports = async function handler(req, res) {
   const url = typeof body.url === "string" ? body.url.trim() : "";
   const chatId = body.chat_id;
   if (!url || url.length > MAX_URL_LENGTH || !isTeraBoxUrl(url)) return res.status(400).json({ ok: false, error: "INVALID_OR_UNSUPPORTED_TERABOX_URL" });
-  if (chatId === undefined || chatId === null || !/^-?\\d+$/.test(String(chatId))) return res.status(400).json({ ok: false, error: "INVALID_CHAT_ID" });
+  if (chatId === undefined || chatId === null || !/^-?\d+$/.test(String(chatId))) return res.status(400).json({ ok: false, error: "INVALID_CHAT_ID" });
   if (!process.env.TELEGRAM_BOT_TOKEN) return res.status(503).json({ ok: false, error: "BOT_TOKEN_NOT_CONFIGURED" });
   waitUntil(processDownload(String(chatId), url));
   return res.status(202).json({ ok: true, accepted: true, provider: "TeraBox", message: "Download queued" });
