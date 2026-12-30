@@ -1,8 +1,9 @@
 {
   "name": "kap-terabox-downloader",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "TeraBox-only Telegram downloader backend for Bots.Business",
-  "engines": { "node": ">=20" },
-  "dependencies": { "@vercel/functions": "^2.0.0" }
+  "engines": { "node": ">=20 <27" },
+  "dependencies": { "@vercel/functions": "^2.0.0"
+  }
 }
