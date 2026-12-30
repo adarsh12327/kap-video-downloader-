@@ -7,14 +7,4 @@
   keyboard:
 CMD*/
 
-Bot.sendInlineKeyboard([
-  { title: "📖 Help", command: "/help" },
-  { title: "🏠 Main Menu", command: "/menu" }
-], "🔐 *Privacy & Safe Use*\n\n" +
-  "• Never send passwords, OTPs, cookies or account credentials.\n" +
-  "• Do not submit private-account or login-protected links.\n" +
-  "• Only use content you own or are authorized to save.\n" +
-  "• DRM, paywall and access-control bypass is not supported.\n" +
-  "• Direct HTTPS MP4 URLs are passed to Telegram for fetching. Use only trusted public file URLs.\n" +
-  "• Facebook/Instagram post extraction is not connected in this build.\n\n" +
-  "Avoid sharing personal or sensitive information in the bot chat.");
+Bot.sendMessage("🔐 *Privacy & Safe Use*\n\n• Never send passwords, OTPs, cookies or account credentials.\n• Use public share links only.\n• Do not submit private or access-restricted content.\n• Only download videos you own or are authorized to save.\n• The link is sent to the configured backend and TeraBox API to process the download.");
