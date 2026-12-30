@@ -43,8 +43,14 @@ async function resolveTeraBox(url) {
         size: String(file.size || data.size || "Unknown").slice(0, 40),
         size_bytes: Number(file.size_bytes || data.size_bytes || 0),
         download_url: file.download_url || data.download_url,
+        download_urls: [...new Set([
+          file.download_url, data.download_url,
+          file.fast_stream_url, data.fast_stream_url,
+          file.direct_link, data.direct_link,
+          file.stream_url, data.stream_url
+        ].filter((candidate) => validHttps(candidate) && !/\\.m3u8(?:$|[?#])/i.test(candidate)))],
         thumbnail: file.thumbnail || data.thumbnail
-      })).filter((file) => validHttps(file.download_url));
+      })).filter((file) => file.download_urls.length);
       if (!usable.length) {
         failures.push(version + ":NO_DOWNLOAD_URL");
         continue;
@@ -96,23 +102,74 @@ async function downloadForTelegram(item) {
   const declaredSize = Number(item.size_bytes || 0);
   const maxBytes = 50 * 1024 * 1024;
   if (declaredSize > maxBytes) throw new Error("FILE_TOO_LARGE");
-  const response = await fetch(item.download_url, {
-    method: "GET",
-    headers: { "Accept": "video/*,application/octet-stream,*/*" },
-    redirect: "follow",
-    signal: AbortSignal.timeout(180000)
-  });
-  if (!response.ok) throw new Error("PROVIDER_DOWNLOAD_HTTP_" + response.status);
-  const contentType = String(response.headers.get("content-type") || "").toLowerCase();
-  const contentLength = Number(response.headers.get("content-length") || 0);
-  if (contentLength > maxBytes) throw new Error("FILE_TOO_LARGE");
-  if (/text\/html|application\/json|mpegurl|vnd\.apple\.mpegurl/.test(contentType)) {
-    throw new Error("PROVIDER_RETURNED_NON_VIDEO");
+
+  const candidates = item.download_urls && item.download_urls.length
+    ? item.download_urls
+    : [item.download_url].filter(Boolean);
+  const failures = [];
+
+  for (const candidate of candidates) {
+    try {
+      const response = await fetch(candidate, {
+        method: "GET",
+        headers: {
+          "Accept": "video/*,application/octet-stream,*/*",
+          "Referer": "https://www.terabox.com/"
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(180000)
+      });
+      if (!response.ok) {
+        failures.push("HTTP_" + response.status);
+        continue;
+      }
+
+      const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+      const finalUrl = response.url || candidate;
+      const contentLength = Number(response.headers.get("content-length") || 0);
+      if (contentLength > maxBytes) throw new Error("FILE_TOO_LARGE");
+      if (/text\/html|application\/json|mpegurl|vnd\.apple\.mpegurl/.test(contentType) ||
+          /\.m3u8(?:$|[?#])/i.test(finalUrl)) {
+        failures.push("NON_VIDEO_RESPONSE");
+        continue;
+      }
+
+      const bytes = await response.arrayBuffer();
+      if (!bytes.byteLength) {
+        failures.push("EMPTY_RESPONSE");
+        continue;
+      }
+      if (bytes.byteLength > maxBytes) throw new Error("FILE_TOO_LARGE");
+
+      // Accept common video containers; do not upload an HTML/error page as an MP4.
+      const view = new DataView(bytes);
+      const isMp4 = bytes.byteLength >= 12 &&
+        String.fromCharCode(view.getUint8(4), view.getUint8(5), view.getUint8(6), view.getUint8(7)) === "ftyp";
+      const isWebm = bytes.byteLength >= 4 &&
+        view.getUint32(0) === 0x1A45DFA3;
+      const isAvi = bytes.byteLength >= 12 &&
+        String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)) === "RIFF" &&
+        String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11)) === "AVI ";
+      const isVideoMime = contentType.startsWith("video/");
+      if (!isMp4 && !isWebm && !isAvi && !isVideoMime) {
+        failures.push("UNKNOWN_FILE_CONTENT");
+        continue;
+      }
+
+      return new Blob([bytes], {
+        type: isVideoMime ? contentType : (isWebm ? "video/webm" : isAvi ? "video/x-msvideo" : "video/mp4")
+      });
+    } catch (error) {
+      if (error.message === "FILE_TOO_LARGE") throw error;
+      failures.push(error.name === "TimeoutError" ? "TIMEOUT" : "FETCH_ERROR");
+    }
   }
-  const bytes = await response.arrayBuffer();
-  if (!bytes.byteLength) throw new Error("EMPTY_DOWNLOAD");
-  if (bytes.byteLength > maxBytes) throw new Error("FILE_TOO_LARGE");
-  return new Blob([bytes], { type: contentType.startsWith("video/") ? contentType : "application/octet-stream" });
+
+  const error = new Error(failures.includes("NON_VIDEO_RESPONSE") || failures.includes("UNKNOWN_FILE_CONTENT")
+    ? "PROVIDER_RETURNED_NON_VIDEO"
+    : failures.includes("EMPTY_RESPONSE") ? "EMPTY_DOWNLOAD" : "PROVIDER_DOWNLOAD_FAILED");
+  error.details = failures.join(",");
+  throw error;
 }
 
 async function uploadVideoToTelegram(chatId, item, caption) {
