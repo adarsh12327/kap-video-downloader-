@@ -7,4 +7,5 @@
   keyboard:
 CMD*/
 
-Bot.sendMessage("⏳ Request accepted. TeraBox video processing is continuing; the file will arrive here if Telegram can fetch it.");
+// The main link handler already tells the user that processing has started.
+// Keep this callback silent to avoid duplicate messages.
