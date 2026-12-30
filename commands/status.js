@@ -8,4 +8,4 @@
   aliases: /health
 CMD*/
 
-Bot.sendMessage("📊 *KAP TeraBox Downloader*\n\n🟢 TeraBox-only source code configured.\n🟡 Live API and Telegram delivery test is pending deployment and secure environment setup.\n\nThis message reports configuration status, not a live download guarantee.");
+Bot.sendMessage("📊 *KAP TeraBox Downloader*\n\n🟢 TeraBox-only backend deployed on Vercel.\n🟢 API fallback chain configured: v3 → v4 → v5 → v6.\n🟡 End-to-end Telegram video delivery test is pending.\n\nA successful deployment does not guarantee that every TeraBox link can be delivered.");
