@@ -9,10 +9,10 @@ CMD*/
 
 var rawText = String(message || params || "").trim();
 if (!rawText) return;
-var match = rawText.match(/https?:\\/\\/[^\\s]+/i);
+var match = rawText.match(/https?:\/\/[^\s]+/i);
 if (!match) return;
 var videoUrl = match[0].replace(/[),.!?]+$/, "");
-var hostMatch = videoUrl.match(/^https:\\/\\/([^\\/?#]+)/i);
+var hostMatch = videoUrl.match(/^https:\/\/([^\/?#]+)/i);
 if (!hostMatch || hostMatch[1].indexOf("@") !== -1) {
   Bot.sendMessage("❌ Please send a valid public TeraBox share link.");
   return;
@@ -28,7 +28,7 @@ if (!allowed) {
   return;
 }
 if (!chat || !user) return;
-var backendUrl = String(Bot.getProperty("BACKEND_URL") || "").trim().replace(/\\/+$/, "");
+var backendUrl = String(Bot.getProperty("BACKEND_URL") || "").trim().replace(/\/+$/, "");
 var sharedSecret = String(Bot.getProperty("BACKEND_SHARED_SECRET") || "").trim();
 if (!backendUrl || !sharedSecret) {
   Bot.sendMessage("⚙️ Downloader setup incomplete hai. Please contact admin.");
@@ -41,4 +41,3 @@ HTTP.post({
   success: "/backend-accepted",
   error: "/backend-request-failed"
 });
-Bot.sendMessage("⏳ TeraBox link received! Video process ho raha hai. Please wait…");
