@@ -59,23 +59,75 @@ async function resolveTeraBox(url) {
   throw error;
 }
 
-async function telegramCall(method, payload) {
+function telegramApiUrl(method) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) throw new Error("BOT_TOKEN_NOT_CONFIGURED");
-  const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+  return "https://api.telegram.org/bot" + token + "/" + method;
+}
+
+async function readTelegramResult(response) {
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok !== true) {
+    const error = new Error("TELEGRAM_SEND_FAILED");
+    error.telegramDescription = String(data && data.description || "Telegram HTTP " + response.status).slice(0, 300);
+    error.telegramCode = data && data.error_code || response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function telegramCall(method, payload) {
+  const response = await fetch(telegramApiUrl(method), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(60000)
   });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data || data.ok !== true) {
-    const description = data && data.description ? String(data.description) : "";
-    const error = new Error("TELEGRAM_SEND_FAILED");
-    error.telegramDescription = description.slice(0, 300);
-    throw error;
+  return readTelegramResult(response);
+}
+
+function safeFilename(title) {
+  let name = String(title || "terabox-video").replace(/[\\/:*?"<>|\x00-\x1F]/g, "_").trim();
+  if (!/\.(mp4|mov|mkv|webm)$/i.test(name)) name += ".mp4";
+  return name.slice(0, 120);
+}
+
+async function downloadForTelegram(item) {
+  const declaredSize = Number(item.size_bytes || 0);
+  const maxBytes = 50 * 1024 * 1024;
+  if (declaredSize > maxBytes) throw new Error("FILE_TOO_LARGE");
+  const response = await fetch(item.download_url, {
+    method: "GET",
+    headers: { "Accept": "video/*,application/octet-stream,*/*" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(180000)
+  });
+  if (!response.ok) throw new Error("PROVIDER_DOWNLOAD_HTTP_" + response.status);
+  const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > maxBytes) throw new Error("FILE_TOO_LARGE");
+  if (/text\/html|application\/json|mpegurl|vnd\.apple\.mpegurl/.test(contentType)) {
+    throw new Error("PROVIDER_RETURNED_NON_VIDEO");
   }
-  return data;
+  const bytes = await response.arrayBuffer();
+  if (!bytes.byteLength) throw new Error("EMPTY_DOWNLOAD");
+  if (bytes.byteLength > maxBytes) throw new Error("FILE_TOO_LARGE");
+  return new Blob([bytes], { type: contentType.startsWith("video/") ? contentType : "application/octet-stream" });
+}
+
+async function uploadVideoToTelegram(chatId, item, caption) {
+  const blob = await downloadForTelegram(item);
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("video", blob, safeFilename(item.title));
+  form.append("caption", caption.slice(0, 1024));
+  form.append("supports_streaming", "true");
+  const response = await fetch(telegramApiUrl("sendVideo"), {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(180000)
+  });
+  return readTelegramResult(response);
 }
 
 async function sendFiles(chatId, items) {
@@ -84,15 +136,28 @@ async function sendFiles(chatId, items) {
     const caption = "🎬 " + item.title + "\n📦 Size: " + item.size +
       "\n\nDownloaded via KAP TeraBox Downloader.";
     try {
+      // Telegram can fetch remote URLs only up to its URL-fetch limit. If it rejects the URL,
+      // download the actual file on Vercel and upload it as multipart instead.
       await telegramCall("sendVideo", {
         chat_id: chatId,
         video: item.download_url,
         caption: caption.slice(0, 1024),
         supports_streaming: true
       });
-    } catch (error) {
-      // Telegram remote URL fetch can fail for some providers. Do not send HLS stream_url as a video.
-      throw error;
+    } catch (urlError) {
+      console.error("[KAP] Telegram URL send failed; trying multipart fallback", {
+        error: urlError.message,
+        telegramDescription: urlError.telegramDescription || null,
+        telegramCode: urlError.telegramCode || null,
+        declaredSize: item.size_bytes || null
+      });
+      try {
+        await uploadVideoToTelegram(chatId, item, caption);
+      } catch (uploadError) {
+        uploadError.message = uploadError.message || "MULTIPART_UPLOAD_FAILED";
+        uploadError.urlSendError = urlError.telegramDescription || urlError.message;
+        throw uploadError;
+      }
     }
   }
 }
@@ -110,11 +175,21 @@ async function processDownload(chatId, url) {
     const messages = {
       ALL_PROVIDERS_FAILED: "❌ TeraBox link process nahi ho paya. Link expired, private, invalid ya API temporarily unavailable ho sakti hai. Thodi der baad try karein.",
       BOT_TOKEN_NOT_CONFIGURED: "⚙️ Bot service setup incomplete hai. Admin ko contact karein.",
-      TELEGRAM_SEND_FAILED: "❌ Video Telegram par send nahi ho paya. File size ya provider download URL ki wajah se issue ho sakta hai."
+      TELEGRAM_SEND_FAILED: "❌ Telegram video send fail hua. Admin ko error details bhej di gayi hain.",
+      FILE_TOO_LARGE: "❌ Video 50 MB se bada hai. Telegram Bot API ki upload limit ke karan ise send nahi kar sakte.",
+      PROVIDER_RETURNED_NON_VIDEO: "❌ TeraBox provider ne video file ke badle webpage/stream response diya. Dusra public link try karein.",
+      EMPTY_DOWNLOAD: "❌ TeraBox se empty file mili. Link dobara check karke try karein."
     };
-    await sendMessage(chatId, messages[code] || "❌ Download failed. Please try a valid public TeraBox share link.");
+    console.error("[KAP] Download delivery failed", {
+      code,
+      details: error.details || null,
+      telegramDescription: error.telegramDescription || null,
+      telegramCode: error.telegramCode || null,
+      urlSendError: error.urlSendError || null
+    });
+    await sendMessage(chatId, messages[code] || "❌ Download failed (" + String(code).slice(0, 80) + "). Please try again later.");
     const admin = process.env.ADMIN_CHAT_ID;
-    if (admin) await sendMessage(admin, "⚠️ KAP TeraBox backend error: " + code + (error.details ? "\n" + error.details : "") + (error.telegramDescription ? "\n" + error.telegramDescription : ""));
+    if (admin) await sendMessage(admin, "⚠️ KAP TeraBox backend error: " + code + (error.details ? "\n" + error.details : "") + (error.telegramDescription ? "\nTelegram: " + error.telegramDescription : "") + (error.urlSendError ? "\nURL send: " + error.urlSendError : ""));
   }
 }
 
